@@ -849,6 +849,58 @@ void transfer(const State &s, std::uint64_t dir) {
 
 }
 
+// --widescreen-2d. The game draws for a 4:3 picture that the window shows at 16:9: its 3D can follow (a wider camera), but what
+// it lays out on the screen in pixels would come out 4/3 too wide. Such a draw is flat (one depth and one Q on every vertex, so no
+// perspective), has the depth test off (always passes: 3D billboards and particles test depth) and does not write depth (a clear
+// in strips does), goes to a picture-sized buffer and is narrower than the picture. Its x is brought 3/4 of the way to the
+// middle of the buffer: menus, text and HUD keep their 4:3 shape and their places relative to each other, in the middle 4:3 of
+// the picture. Draws that read a buffer drawn this frame or the
+// frame before (screen copies, blur and glow passes), draws that only write alpha, and full-width ones (fades, backgrounds) stay.
+namespace wide2d {
+
+constexpr std::uint32_t kNone = ~0u;
+// bases of the buffers drawn into lately (FRAME FBP, in 2048-word units as TEX0 TBP0 / 32), kNone in the slots not used yet
+std::uint32_t g_targets[16] = {kNone, kNone, kNone, kNone, kNone, kNone, kNone, kNone, kNone, kNone, kNone, kNone, kNone, kNone, kNone, kNone};
+unsigned g_next = 0;
+
+inline void note_target(std::uint32_t fbp) {
+    for (std::uint32_t t : g_targets) if (t == fbp) return;
+    g_targets[g_next++ & 15u] = fbp;
+}
+
+bool narrow(const State &s, int needed, Vertex *out) {
+    std::uint64_t attr = s.prim;
+    if (!(s.prmodecont & 1u)) attr = (s.prim & 7u) | (s.prmode & ~7ull);
+    const Context &c = s.ctx[(attr >> 9) & 1u];
+    const std::uint32_t fbp = static_cast<std::uint32_t>(c.frame) & 0x1FFu, fbw = static_cast<std::uint32_t>(c.frame >> 16) & 0x3Fu;
+    note_target(fbp);
+    if (((c.test >> 16) & 1u) && ((c.test >> 17) & 3u) != 1u) return false;   // depth test on, and not "always"
+    if ((static_cast<std::uint32_t>(c.frame >> 32) & 0x00FFFFFFu) == 0x00FFFFFFu) return false;  // writes alpha only
+    if (!((c.zbuf >> 32) & 1u)) return false;  // writes depth: a clear, or part of the 3D picture
+    const std::uint32_t shown_fbw = static_cast<std::uint32_t>(g_dispfb[0] >> 9) & 0x3Fu, shown_fbw2 = static_cast<std::uint32_t>(g_dispfb[1] >> 9) & 0x3Fu;
+    if (fbw == 0 || (fbw != shown_fbw && fbw != shown_fbw2)) return false;  // not a picture-sized buffer
+    const Vertex *v = s.queue;
+    for (int i = 1; i < needed; ++i)
+        if (v[i].z != v[0].z || (!(attr & 0x100u) && v[i].q != v[0].q)) return false;  // not flat (FST draws have no Q to compare)
+    if (attr & 0x10u) {  // textured: not from a buffer drawn lately
+        const std::uint32_t tbp = static_cast<std::uint32_t>(c.tex0) & 0x3FFFu;
+        for (std::uint32_t t : g_targets) if (t != kNone && tbp == t * 32u) return false;
+    }
+    const int ofx = static_cast<int>(c.xyoffset & 0xFFFFu);
+    int x0 = 1 << 30, x1 = -(1 << 30);
+    for (int i = 0; i < needed; ++i) { const int x = static_cast<int>(v[i].x) - ofx; x0 = std::min(x0, x); x1 = std::max(x1, x); }
+    const int width = static_cast<int>(fbw) * 64 * 16, middle = width / 2;
+    if (x1 - x0 >= width * 9 / 10) return false;  // full width
+    for (int i = 0; i < needed; ++i) {
+        out[i] = v[i];
+        const int x = static_cast<int>(v[i].x) - ofx;
+        out[i].x = static_cast<std::uint32_t>(ofx + middle + (x - middle) * 3 / 4) & 0xFFFFu;
+    }
+    return true;
+}
+
+}  // namespace wide2d
+
 // Inlined into the PACKED run (write_packed_run): as a call of its own it cost the ship about 0.15 ms of the drawing thread a frame.
 [[gnu::always_inline]] static inline void kick(bool draw) {
     State &s = g_state;
@@ -857,9 +909,12 @@ void transfer(const State &s, std::uint64_t dir) {
     if (s.count < needed) return;
     if (draw) {
         if (!trace::any() || trace::draw(s, needed)) {
-            if (cpu_raster()) raster::draw(s, s.queue, needed);
+            const Vertex *v = s.queue;
+            Vertex narrowed[3];
+            if (g_options.widescreen_2d && wide2d::narrow(s, needed, narrowed)) v = narrowed;
+            if (cpu_raster()) raster::draw(s, v, needed);
 #ifdef PS2_GPU
-            if (gpu_on()) gpu::draw(s, s.queue, needed);
+            if (gpu_on()) gpu::draw(s, v, needed);
 #endif
         }
         ++g_primitives;

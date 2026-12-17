@@ -48,6 +48,9 @@ struct Options {
     bool trace_threads = false;
     bool pal = true;
     bool widescreen = false;
+    // --widescreen-2d (with --widescreen): flat screen-space draws (menus, text, HUD: one depth and Q on every vertex, depth test
+    // off, narrower than the picture) are drawn 3/4 as wide around the middle, so they keep their 4:3 shape on the 16:9 picture
+    bool widescreen_2d = false;
     unsigned language = 0;  // --language: the console's language the game reads (1 English ... 7 Portuguese); 0 leaves PS2_LANGUAGE in charge
     bool rate_forced = false;
     std::uint64_t max_frames = 0;
