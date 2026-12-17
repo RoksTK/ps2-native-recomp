@@ -854,8 +854,8 @@ void transfer(const State &s, std::uint64_t dir) {
 // perspective), has the depth test off (always passes: 3D billboards and particles test depth) and does not write depth (a clear
 // in strips does), goes to a picture-sized buffer and is narrower than the picture. Its x is brought 3/4 of the way to the
 // middle of the buffer: menus, text and HUD keep their 4:3 shape and their places relative to each other, in the middle 4:3 of
-// the picture. Draws that read a buffer drawn this frame or the
-// frame before (screen copies, blur and glow passes), draws that only write alpha, and full-width ones (fades, backgrounds) stay.
+// the picture. Draws that read a buffer drawn lately (screen copies, blur and glow passes), draws that only write alpha, and
+// full-width ones (fades, backgrounds) stay.
 namespace wide2d {
 
 constexpr std::uint32_t kNone = ~0u;
@@ -901,6 +901,54 @@ bool narrow(const State &s, int needed, Vertex *out) {
 
 }  // namespace wide2d
 
+// --widescreen-2d also shows the game's movies at 4:3, with black bars at the sides, instead of stretched. A movie is decoded by the
+// EE (IPU) and its frames are sent into a picture buffer as images; a game's own drawing never fills a shown buffer that way. So a
+// frame in which image transfers cover at least half of a buffer the game shows makes the picture a movie for the next 20 frames
+// (movies run at 30 or fewer pictures a second, so the check sees each one).
+namespace movie {
+
+std::uint32_t g_shown[2] = {~0u, ~0u};  // the last two buffers DISPFB showed (FBP), the two halves of a double-buffered picture
+std::uint64_t g_area = 0;               // pixels sent into them by image transfers since the frame started
+std::atomic<int> g_frames{0};
+
+void shown(std::uint64_t dispfb) {  // emulation thread, a DISPFB write
+    const std::uint32_t fbp = static_cast<std::uint32_t>(dispfb) & 0x1FFu;
+    if (fbp != g_shown[0]) g_shown[1] = g_shown[0], g_shown[0] = fbp;
+}
+
+void upload(const State &s) {  // drawing thread, a host-to-GS image transfer starts
+    const std::uint64_t b = s.bitbltbuf;
+    const std::uint32_t dbp = static_cast<std::uint32_t>(b >> 32) & 0x3FFFu, dbw = static_cast<std::uint32_t>(b >> 48) & 0x3Fu;
+    const std::uint32_t dy = static_cast<std::uint32_t>(s.trxpos >> 48) & 0x7FFu;
+    const std::uint32_t w = static_cast<std::uint32_t>(s.trxreg) & 0xFFFu, h = static_cast<std::uint32_t>(s.trxreg >> 32) & 0xFFFu;
+    if (dbw == 0) return;
+    // the 2048-word block the rectangle's first line is in (pages are 64 x 32 32-bit pixels, the buffers start on a page)
+    const std::uint32_t block = (dbp * 64u + (dy / 32u) * dbw * 2048u) / 2048u;
+    if (block == g_shown[0] || block == g_shown[1]) g_area += static_cast<std::uint64_t>(w) * h;
+}
+
+void frame() {  // drawing thread, at each vertical blank
+    const std::uint32_t fbw = static_cast<std::uint32_t>(g_dispfb[0] >> 9) & 0x3Fu;
+    const std::uint64_t picture = static_cast<std::uint64_t>(fbw * 64u) * (fbw * 48u);  // the buffer's width by 3/4 of it
+    const int left = g_frames.load(std::memory_order_relaxed);
+    if (picture && g_area * 2 >= picture) {
+        if (left == 0) std::fprintf(stderr, "[widescreen] a movie plays: shown at 4:3\n");
+        g_frames.store(20, std::memory_order_relaxed);
+    } else if (left > 0) {
+        g_frames.store(left - 1, std::memory_order_relaxed);
+        if (left == 1) std::fprintf(stderr, "[widescreen] movie over: 16:9 again\n");
+    }
+    g_area = 0;
+}
+
+}  // namespace movie
+
+float picture_aspect() {
+    if (!g_options.widescreen) return 4.0f / 3.0f;
+    if (g_options.widescreen_2d && movie::g_frames.load(std::memory_order_relaxed) > 0) return 4.0f / 3.0f;
+    return 16.0f / 9.0f;
+}
+
 // Inlined into the PACKED run (write_packed_run): as a call of its own it cost the ship about 0.15 ms of the drawing thread a frame.
 [[gnu::always_inline]] static inline void kick(bool draw) {
     State &s = g_state;
@@ -911,7 +959,8 @@ bool narrow(const State &s, int needed, Vertex *out) {
         if (!trace::any() || trace::draw(s, needed)) {
             const Vertex *v = s.queue;
             Vertex narrowed[3];
-            if (g_options.widescreen_2d && wide2d::narrow(s, needed, narrowed)) v = narrowed;
+            // (not while a movie plays: it is shown at 4:3, with its subtitles)
+            if (g_options.widescreen_2d && movie::g_frames.load(std::memory_order_relaxed) == 0 && wide2d::narrow(s, needed, narrowed)) v = narrowed;
             if (cpu_raster()) raster::draw(s, v, needed);
 #ifdef PS2_GPU
             if (gpu_on()) gpu::draw(s, v, needed);
@@ -1048,6 +1097,7 @@ void write(std::uint32_t reg, std::uint64_t value) {
                          static_cast<unsigned long long>(s.bitbltbuf), static_cast<unsigned long long>(s.trxpos), static_cast<unsigned long long>(s.trxreg));
         }
         trace::transfer(s, value);
+        if ((value & 3u) == 0 && g_options.widescreen_2d) movie::upload(s);
         s.trxdir = value;
         g_transfer = Transfer{};
         g_carried = 0;
@@ -1887,6 +1937,7 @@ void write_privileged(std::uint32_t address, std::uint64_t value) {
             kernel::pace_picture();  // a new picture shown (the end-of-run count; the hold of a game with a picture pace)
         }
         g_dispfb[0] = value;
+        movie::shown(value);
         break;
     case 0x0080:
         if (trace_display() && value != g_display[0]) std::fprintf(stderr, "[gs] display1 0x%llX\n", static_cast<unsigned long long>(value));
@@ -1940,6 +1991,7 @@ void vblank(bool start) {
         if (queue::active()) queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0, nullptr, 0);
         else {
             trace::frame_start(frame_count());
+            if (g_options.widescreen_2d) movie::frame();
 #ifdef PS2_GPU
             if (gpu_on()) gpu::flush();
 #endif
@@ -2171,6 +2223,7 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         case queue::kSoftReset: soft_reset(); break;
         case queue::kVblank:
             trace::frame_start(h.arg0);
+            if (g_options.widescreen_2d) movie::frame();
 #ifdef PS2_GPU
             if (gpu_on()) gpu::flush();
 #endif

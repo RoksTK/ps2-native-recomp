@@ -95,6 +95,8 @@ std::uint64_t read_privileged(std::uint32_t address);
 void write_privileged(std::uint32_t address, std::uint64_t value);
 void vblank(bool start);
 bool interlaced_odd_field();
+// The shape to show the picture at: 4:3, or 16:9 with --widescreen (4:3 again while --widescreen-2d sees a movie playing).
+float picture_aspect();
 
 // Base pointer and buffer width of the texture's mip levels 0 to 6 (TEX0, TEX1 MTBA, MIPTBP1/2), the same for both renderers.
 void mip_levels(const Context &c, std::uint32_t bp[7], std::uint32_t bw[7]);
