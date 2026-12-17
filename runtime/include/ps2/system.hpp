@@ -29,6 +29,10 @@ struct Patch {
     std::uint8_t bytes;
     std::uint32_t address;
     std::uint64_t value;
+    // A "* slot offset bytes value" line of the --patches file: `address` is a word in memory that holds a pointer (a game's
+    // settings block it allocates at run time), and the value goes to that pointer + offset, every frame, while it points into RAM.
+    bool pointer = false;
+    std::uint32_t offset = 0;
 };
 
 struct AxisPress {

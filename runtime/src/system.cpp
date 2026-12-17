@@ -285,11 +285,17 @@ void apply_patches(bool boot) {
     if (g_other_program) return;   // the patches are for the boot program's memory
     for (const Patch &p : g_options.patches) {
         if (boot ? p.place == 1 : p.place == 0) continue;
+        std::uint32_t address = p.address;
+        if (p.pointer) {
+            const std::uint32_t base = ld32(p.address);
+            if (base < 0x00100000u || base >= 0x02000000u) continue;  // not set up yet (or not a pointer into the program's RAM)
+            address = base + p.offset;
+        }
         switch (p.bytes) {
-        case 1: st8(p.address, static_cast<std::uint8_t>(p.value)); break;
-        case 2: st16(p.address, static_cast<std::uint16_t>(p.value)); break;
-        case 4: st32(p.address, static_cast<std::uint32_t>(p.value)); break;
-        default: st64(p.address, p.value); break;
+        case 1: st8(address, static_cast<std::uint8_t>(p.value)); break;
+        case 2: st16(address, static_cast<std::uint16_t>(p.value)); break;
+        case 4: st32(address, static_cast<std::uint32_t>(p.value)); break;
+        default: st64(address, p.value); break;
         }
     }
 }
@@ -1467,11 +1473,21 @@ bool parse_press(const std::string &spec, Press &press) {
 bool load_patches(const std::string &path) {
     std::FILE *f = os::open(path, "r");
     if (!f) return false;
-    unsigned place = 0, bytes = 0;
-    unsigned long address = 0;
-    unsigned long long value = 0;
-    while (std::fscanf(f, "%u %lx %u %llx", &place, &address, &bytes, &value) == 4)
-        g_options.patches.push_back({static_cast<std::uint8_t>(place), static_cast<std::uint8_t>(bytes), static_cast<std::uint32_t>(address), value});
+    // "place address bytes value" (pnach.py apply writes these), or "* slot offset bytes value": a write through a pointer, every frame
+    char line[256];
+    while (std::fgets(line, sizeof line, f)) {
+        unsigned place = 0, bytes = 0;
+        unsigned long address = 0, offset = 0;
+        unsigned long long value = 0;
+        if (std::sscanf(line, " * %lx %lx %u %llx", &address, &offset, &bytes, &value) == 4) {
+            Patch p{1, static_cast<std::uint8_t>(bytes), static_cast<std::uint32_t>(address), value};
+            p.pointer = true;
+            p.offset = static_cast<std::uint32_t>(offset);
+            g_options.patches.push_back(p);
+        } else if (std::sscanf(line, "%u %lx %u %llx", &place, &address, &bytes, &value) == 4) {
+            g_options.patches.push_back({static_cast<std::uint8_t>(place), static_cast<std::uint8_t>(bytes), static_cast<std::uint32_t>(address), value});
+        }
+    }
     std::fclose(f);
     return true;
 }
