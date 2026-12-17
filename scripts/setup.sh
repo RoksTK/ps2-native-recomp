@@ -265,6 +265,11 @@ case "$(uname -s)" in MINGW*|MSYS*)
     echo "== fetching SDL2 for the native runner"
     "$ROOT/scripts/fetch_sdl2.sh"
   fi
+  # sdl2-compat on SDL3 beside ps2run.exe: SDL3's drivers for newer controllers (the 2026 Steam Controller); a failed download keeps SDL2.dll.
+  if [ ! -f "$ROOT/third_party/sdl3-compat/bin/SDL3.dll" ]; then
+    echo "== fetching sdl2-compat (SDL3) for newer controllers"
+    "$ROOT/scripts/fetch_sdl3_compat.sh" || echo "sdl2-compat not available: the runner keeps SDL 2.32"
+  fi
   # Microsoft's DXC shader compiler for Direct3D 12 (faster pictures than the built-in FXC); a failed download only means FXC.
   if [ ! -f "$ROOT/third_party/dxc/dxcompiler.dll" ]; then
     echo "== fetching the DXC shader compiler for the native runner"
