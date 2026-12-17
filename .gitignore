@@ -75,3 +75,9 @@ __pycache__/
 
 # Games packed into one file (scripts/extract_disc.py bundle).
 /dist/
+
+# Undub kit (PS2 ISO Compiler by Chook): the .DLT holds game data, the .exe is a third-party binary.
+CompileISO.*
+*.DLT
+*.RES
+*.SEC
