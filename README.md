@@ -248,7 +248,8 @@ prints. Checked on CachyOS with an NVIDIA graphics card.
   game's buttons (the F1 card shows which is which), **Esc** is Start.
 - A game controller works too (any controller SDL knows).
 - **F5** quick save, **F8** quick load, **F11** full screen, **F2** switches between picture styles.
-- Twice the resolution: set `PS2_SCALE=2` before starting the game (for a strong graphics card).
+- Higher resolution: pick it in the quick menu (F1), 1x to 8x the console's 512 x 448, or set `PS2_SCALE=2` before starting the game.
+  A 16:9 picture is sharp on a screen W pixels wide from W / 512 on: 4x for 1920, 5x for 2560, 8x for 3840 (4K).
 - A game that also slows down on a real console (a heavy scene, or a 60 fps patch from *Choose extras*): `PS2_EE_SPEED=200`
   gives its main processor twice the console's time per frame (100 to 400; 100 is the console). It needs a faster PC and can
   upset games that count on the console's timing.

@@ -6,6 +6,8 @@
 // window lays over the game's picture: the WebGPU present pass (runtime/src/gs/gpu/overlay.hpp) or the SDL renderer. The game itself,
 // its saved pictures and its save states never see it.
 
+#include "ps2/video.hpp"
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -81,5 +83,11 @@ private:
     // where the last drawing put the entries, for the mouse
     int entry_x_ = 0, entry_y_ = 0, entry_w_ = 0, entry_h_ = 0;
 };
+
+// The resolution entry: the scale after `scale` one step left (-1) or right (+1), wrapping from kMaxScale to 1; and its label, the
+// inner picture size for the PS2's 512 x 448 ("4x (2048 x 1792)"). A 16:9 picture on a screen W pixels wide is sharp from W / 512
+// on: 4x for 1920, 5x for 2560, 8x for 3840.
+int next_scale(int scale, int step);
+std::string scale_label(int scale);
 
 }  // namespace quickmenu

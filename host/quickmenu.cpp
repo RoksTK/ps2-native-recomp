@@ -4,6 +4,16 @@
 #include <cstring>
 
 namespace quickmenu {
+
+int next_scale(int scale, int step) {
+    const int top = static_cast<int>(ps2::kMaxScale);
+    return ((scale - 1 + step) % top + top) % top + 1;
+}
+
+std::string scale_label(int scale) {
+    return std::to_string(scale) + "x (" + std::to_string(512 * scale) + " x " + std::to_string(448 * scale) + ")";
+}
+
 namespace {
 
 // The font: 5 x 8 pixels per letter, printable ASCII (32 to 126), drawn for this project (no font file, no licence to carry). One letter a
@@ -147,8 +157,7 @@ std::string entry_text(int i, const Values &v, bool quit_armed) {
     case Command::load: return "Quick load";
     case Command::look: return "Picture look:  < " + v.look + " >";
     case Command::scale: {
-        const char *label = v.scale_next == 1 ? "1x (480p)" : v.scale_next == 2 ? "2x (720p)" : v.scale_next == 3 ? "3x (1080p)" : "4x (4K)";
-        return std::string("Resolution:  < ") + label + " >";
+        return std::string("Resolution:  < ") + scale_label(v.scale_next) + " >";
     }
     case Command::sharp_2d: {
         static const char *const kNames[] = {"soft", "sharp", "sharpest"};
